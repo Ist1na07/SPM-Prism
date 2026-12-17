@@ -1,6 +1,7 @@
 """SPM Prism: local osu!mania public difficulty estimates."""
 
 __all__ = ["Scorer", "score", "score_text"]
+__version__ = "0.2.0"
 
 
 def score(path, rate=1.0):

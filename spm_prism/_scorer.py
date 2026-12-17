@@ -10,6 +10,7 @@ from . import _anchor
 from ._chart import Chart, parse
 from ._gesture_features import extract_events, extract_gesture_events, extract_stamina_events
 from ._gesture_net import GestSev
+from ._support import support_readout, valid_window
 
 FOLDS = (1, 2, 3, 4)
 WEIGHTS = Path(__file__).with_name("weights")
@@ -39,8 +40,20 @@ class Scorer:
     def __init__(self, model_dir=WEIGHTS):
         path = Path(model_dir)
         self.spec = json.loads((path / "curves.json").read_text(encoding="utf-8"))
-        if self.spec["format_version"] != 1:
+        version = self.spec["format_version"]
+        if version not in (1, 2):
             raise ValueError("Unsupported Prism bundle format")
+        self.readout = "tanh" if version == 1 else "tanh_c1_support"
+        if version == 2:
+            if self.spec.get("readout") != self.readout:
+                raise ValueError("Format 2 requires the C1 support readout")
+            try:
+                valid = all(valid_window(self.spec["folds"][str(f)][d]["support"])
+                            for f in FOLDS for d in ("4k", "7k"))
+            except (KeyError, TypeError, ValueError):
+                valid = False
+            if not valid:
+                raise ValueError("Format 2 requires a valid support window for each fold and domain")
         with np.load(path / "anchor.npz", allow_pickle=False) as z:
             self.anchor_axes = {k: z[k] for k in ("tail_ix", "local_site", "macro_site")}
             self.anchor = {f: {k[2:]: z[k] for k in z.files if k.startswith(f"{f}_")} for f in FOLDS}
@@ -82,15 +95,18 @@ class Scorer:
             s, raw_b = self.gesture_member(x, release, f)
             grade = self.spec["folds"][str(f)][domain]
             b, outside_b = apply_curve(grade["curve_signed"], s)
-            c = grade["training_grade_iqr"] * self.spec["iqr_share"]
-            rating = float(a + .5 * c * np.tanh((b - a) / c))
+            if self.readout == "tanh_c1_support":
+                rating = float(support_readout(a, b, grade["support"]))
+            else:
+                c = grade["training_grade_iqr"] * self.spec["iqr_share"]
+                rating = float(a + .5 * c * np.tanh((b - a) / c))
             members.append(dict(fold=f, rating=rating, r127=a, neural=b, r127_raw=raw_a,
                                 neural_raw=raw_b, neural_signed=s, extrapolated=outside_a or outside_b))
         return dict(keys=chart.keys, notes=len(chart.time), holds=int(chart.is_hold.sum()),
                     unit=grade["unit"], **{k: float(np.mean([m[k] for m in members]))
                                           for k in ("rating", "r127", "neural")},
                     extrapolated=any(m["extrapolated"] for m in members),
-                    models=dict(r127=self.spec["anchor"], neural=self.spec["neural"]),
+                    models=dict(r127=self.spec["anchor"], neural=self.spec["neural"], readout=self.readout),
                     members=members)
 
     def score_text(self, text, rate=1.0):

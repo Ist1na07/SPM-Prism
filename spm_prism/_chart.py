@@ -63,9 +63,9 @@ def parse(text, rate=1.0):
     if len(notes) < 2:
         raise ValueError("Chart needs at least two notes")
     t, x, end = np.asarray(sorted(notes, key=lambda n: n[:2])).T
-    if t[0] == t[-1]:
-        raise ValueError("Chart needs more than one onset time")
     lane = np.array(LANES[keys], dtype=np.int64)[np.minimum((x*keys/512).astype(int), keys-1)]
+    if t[0] == t[-1] and not (np.any(end > t) and np.any(lane != lane[0])):
+        raise ValueError("Chart needs multiple onsets or a multi-lane chord with a positive-duration hold")
     if rate != 1.:
         od = (64. - (64. - 3.*od)/rate)/3.
     time, ends = t/rate, end/rate
